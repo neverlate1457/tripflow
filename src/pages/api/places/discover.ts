@@ -1,3 +1,4 @@
+import { resolveGeoapifyKey } from "@/services/geoapify-config.server";
 import type { APIRoute } from "astro";
 import { buildAIContext, validateInterpretation } from "@/domain/ai-planning";
 import {
@@ -120,7 +121,7 @@ export const POST: APIRoute = async ({ request }) => {
         { error: "Invalid discovery intent" },
         { status: 400 },
       );
-    const key = import.meta.env.GEOAPIFY_API_KEY;
+    const key = resolveGeoapifyKey();
     if (!key)
       return Response.json(
         { error: "Place discovery is not configured." },

@@ -1,3 +1,4 @@
+import { resolveGeoapifyKey } from "@/services/geoapify-config.server";
 import type { APIRoute } from "astro";
 import { AirportSearchProvider } from "@/services/airport-search-provider";
 import { GeoapifyPlaceProvider } from "@/services/geoapify-place-provider";
@@ -6,7 +7,7 @@ export const GET: APIRoute = async ({ url, request }) => {
   const query = url.searchParams.get("q")?.trim();
   if (!query) return Response.json({ results: [] });
   if (query.length > 160) return Response.json({ error: "Airport query is too long." }, { status: 400 });
-  const key = import.meta.env.GEOAPIFY_API_KEY;
+  const key = resolveGeoapifyKey();
   if (!key) return Response.json({ error: "Airport search is not configured." }, { status: 503 });
   try {
     const results = await new AirportSearchProvider({ places: new GeoapifyPlaceProvider(key) }).search(query, request.signal);

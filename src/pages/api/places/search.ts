@@ -1,10 +1,11 @@
+import { resolveGeoapifyKey } from "@/services/geoapify-config.server";
 import type { APIRoute } from 'astro';
 import { GeoapifyPlaceProvider } from '@/services/geoapify-place-provider';
 
 export const GET: APIRoute = async ({ url, request }) => {
   const query = url.searchParams.get('q')?.trim();
   if (!query) return Response.json({ results: [] });
-  const key = import.meta.env.GEOAPIFY_API_KEY;
+  const key = resolveGeoapifyKey();
   if (!key) return Response.json({ error: 'Place search is not configured. Add GEOAPIFY_API_KEY to the server environment.' }, { status: 503 });
   try {
     const provider = new GeoapifyPlaceProvider(key);

@@ -1,3 +1,4 @@
+import { resolveGeoapifyKey } from "@/services/geoapify-config.server";
 import type { APIRoute } from "astro";
 import { isValidMapCoordinate } from "@/domain/map-planning";
 import { GeoapifyPlaceProvider } from "@/services/geoapify-place-provider";
@@ -8,7 +9,7 @@ export const GET: APIRoute = async ({ url, request }) => {
   if (!isValidMapCoordinate(latitude, longitude)) return Response.json({ error: "Invalid map location." }, { status: 400 });
   const radiusMeters = Number(url.searchParams.get("radius") ?? 3000);
   if (!Number.isInteger(radiusMeters) || radiusMeters < 100 || radiusMeters > 20_000) return Response.json({ error: "Invalid nearby radius." }, { status: 400 });
-  const key = import.meta.env.GEOAPIFY_API_KEY;
+  const key = resolveGeoapifyKey();
   if (!key) return Response.json({ error: "Place search is not configured." }, { status: 503 });
   try {
     const provider = new GeoapifyPlaceProvider(key);

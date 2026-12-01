@@ -1,3 +1,4 @@
+import { resolveGeoapifyKey } from "@/services/geoapify-config.server";
 import type { APIRoute } from "astro";
 import { isValidMapCoordinate, resolveMapPlace, type MapPlaceHint } from "@/domain/map-planning";
 import { GeoapifyPlaceProvider } from "@/services/geoapify-place-provider";
@@ -8,7 +9,7 @@ export const POST: APIRoute = async ({ request }) => {
     const name = typeof body.name === "string" ? body.name.trim().slice(0, 160) : "";
     const latitude = Number(body.latitude), longitude = Number(body.longitude);
     if (!name || !isValidMapCoordinate(latitude, longitude)) return Response.json({ error: "Invalid map place hint." }, { status: 400 });
-    const key = import.meta.env.GEOAPIFY_API_KEY;
+    const key = resolveGeoapifyKey();
     if (!key) return Response.json({ error: "Place search is not configured." }, { status: 503 });
     const provider = new GeoapifyPlaceProvider(key);
     const results = await provider.search(name, { latitude, longitude, language: "en", signal: request.signal });
