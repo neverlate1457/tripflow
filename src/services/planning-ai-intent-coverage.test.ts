@@ -439,7 +439,8 @@ describe("implicit place-discovery intent coverage", () => {
   });
   it("repairs a model rejection of bounded itinerary arrangement without inventing items", () => {
     expect(describeScheduleSemanticContradiction({ status: "unsupported", reason: "items were not named" }, { message: "Arrange my afternoon itinerary", context }, true, false)).toContain('timeWindow={"start":"12:00","end":"18:00"}');
-    expect(describeScheduleSemanticContradiction({ status: "resolved", intent: { type: "repair_day" } }, { message: "Arrange my afternoon itinerary", context }, true, false)).toBeNull();
+    expect(describeScheduleSemanticContradiction({ status: "resolved", intent: { type: "repair_day" } }, { message: "Arrange my afternoon itinerary", context }, true, false)).toContain("requested date");
+    expect(describeScheduleSemanticContradiction({ status: "resolved", intent: { type: "repair_day", date: context.selectedDate, timeWindow: { end: "18:00", start: "12:00" } } }, { message: "Arrange my afternoon itinerary", context }, true, false)).toBeNull();
   });
 
   it("retains deterministic semantic normalization for Mock", () => {

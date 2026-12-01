@@ -34,6 +34,7 @@ export const POST: APIRoute = async ({ request }) => {
     const body = (await request.json()) as Record<string, unknown>;
     const resumeRequest = typeof body.clarificationToken === "string" || typeof body.selectedCandidateId === "string";
     let tripId: string, intentInput: unknown, originalRequest = "", requestId: string | undefined, clarificationTripUpdatedAt: string | undefined;
+    let corridorSelections: Partial<Record<"origin" | "destination", GeographicCandidate>> = {};
     let selectedClarificationCandidate: GeographicCandidate | undefined,
       clarificationCorridorEndpoint: "origin" | "destination" | undefined;
     if (resumeRequest) {
@@ -67,6 +68,8 @@ export const POST: APIRoute = async ({ request }) => {
       clarificationTripUpdatedAt = resolution.session.tripUpdatedAt;
       selectedClarificationCandidate = resolution.candidate;
       clarificationCorridorEndpoint = resolution.session.corridorEndpoint;
+      corridorSelections = { ...resolution.session.corridorSelections };
+      if (clarificationCorridorEndpoint) corridorSelections[clarificationCorridorEndpoint] = resolution.candidate;
       if (import.meta.env.DEV)
         console.debug("Geographic clarification resolved", {
           clarificationResolved: true,
@@ -158,25 +161,15 @@ export const POST: APIRoute = async ({ request }) => {
     let corridor: Parameters<typeof resolveDiscoveryGeographicContext>[5];
     if (corridorReference) {
       const [origin, destination] = await Promise.all([
-        clarificationCorridorEndpoint === "origin" && selectedClarificationCandidate
-          ? Promise.resolve({ status: "resolved" as const, selected: selectedClarificationCandidate, candidates: [] })
-          : resolveReference(corridorReference.originText.trim(), "corridor"),
-        clarificationCorridorEndpoint === "destination" && selectedClarificationCandidate
-          ? Promise.resolve({ status: "resolved" as const, selected: selectedClarificationCandidate, candidates: [] })
-          : resolveReference(corridorReference.destinationText.trim(), "corridor"),
+        corridorSelections.origin ? Promise.resolve({ status: "resolved" as const, candidates: [] }) : resolveReference(corridorReference.originText.trim(), "corridor"),
+        corridorSelections.destination ? Promise.resolve({ status: "resolved" as const, candidates: [] }) : resolveReference(corridorReference.destinationText.trim(), "corridor"),
       ]);
-      const originCandidates = clarificationCorridorEndpoint === "origin" && selectedClarificationCandidate
-          ? [selectedClarificationCandidate]
-          : origin.candidates.map((entry) => entry.candidate),
-        destinationCandidates = clarificationCorridorEndpoint === "destination" && selectedClarificationCandidate
-          ? [selectedClarificationCandidate]
-          : destination.candidates.map((entry) => entry.candidate),
+      const originCandidates = corridorSelections.origin ? [corridorSelections.origin] : origin.candidates.map(entry => entry.candidate),
+        destinationCandidates = corridorSelections.destination ? [corridorSelections.destination] : destination.candidates.map(entry => entry.candidate),
         pairResolution = resolveCorridorGeographicCandidates(
-          corridorReference.originText.trim(),
-          corridorReference.destinationText.trim(),
-          originCandidates,
-          destinationCandidates,
-          tripRankingContext,
+          corridorReference.originText.trim(), corridorReference.destinationText.trim(),
+          originCandidates, destinationCandidates,
+          { ...tripRankingContext, confirmedEndpointIds: Object.values(corridorSelections).map(x => x.providerPlaceId) },
         ),
         pairDiagnostics = pairResolution.pairs.slice(0, 5).map((pair) => ({
           origin: { providerPlaceId: pair.origin.candidate.providerPlaceId, name: pair.origin.candidate.name, latitude: pair.origin.candidate.latitude, longitude: pair.origin.candidate.longitude, city: pair.origin.candidate.city, region: pair.origin.candidate.region, country: pair.origin.candidate.country, score: pair.origin.score },
@@ -205,12 +198,12 @@ export const POST: APIRoute = async ({ request }) => {
         : null;
       if (ambiguousEndpoint) {
         const candidates = relevantClarificationCandidates(ambiguousEndpoint.reference, "corridor", ambiguousEndpoint.candidates);
-        if (candidates.length >= 2) {
+        if (candidates.length >= 1) {
           const session = createGeographicClarificationSession({
             tripId, tripUpdatedAt: snapshot.trip.updatedAt, date: validated.intent.date,
             originalRequest: originalRequest || `${corridorReference.originText} → ${corridorReference.destinationText}`,
             geographicReference: ambiguousEndpoint.reference, geographicScope: "corridor",
-            corridorEndpoint: ambiguousEndpoint.role, intent: validated.intent, candidates, requestId,
+            corridorEndpoint: ambiguousEndpoint.role, corridorSelections, intent: validated.intent, candidates, requestId,
           });
           if (requestId) { updatePlanningAITrace(requestId, "clarificationCreated", { clarificationCreated: true, candidateCount: session.candidates.length, geographicScope: "corridor", corridorEndpoint: ambiguousEndpoint.role }); recordPlanningAITraceEvent(requestId, { stage: "geographic_grounding", sourceType: "place_provider", provider: "geoapify", model: null, status: "failed", durationMs: Date.now() - groundingStarted, inputSummary: { scope: "corridor", endpoint: ambiguousEndpoint.role }, outputSummary: { candidateCount: session.candidates.length, candidatePairsConsidered: pairDiagnostics }, errorCode: "AMBIGUOUS_GEOGRAPHY", reason: ambiguousEndpoint.reason }); }
           return Response.json({
@@ -504,7 +497,10 @@ export const POST: APIRoute = async ({ request }) => {
         : {}),
     });
   } catch (error) {
-    if (correlatedRequestId) recordPlanningAITraceEvent(correlatedRequestId, { stage: "discovery_failure", sourceType: "tripflow_runtime", provider: null, model: null, status: "failed", durationMs: Date.now() - requestStarted, inputSummary: null, outputSummary: null, errorCode: error instanceof Error ? error.message : "UNKNOWN_ERROR", reason: "Discovery pipeline did not produce suggestions" });
+    const providerFailed = error instanceof Error && /provider request failed|Place not found/.test(error.message);
+    if (correlatedRequestId) recordPlanningAITraceEvent(correlatedRequestId, { stage: "discovery_failure", sourceType: providerFailed ? "place_provider" : "tripflow_runtime", provider: providerFailed ? "geoapify" : null, model: null, status: "failed", durationMs: Date.now() - requestStarted, inputSummary: null, outputSummary: null, errorCode: error instanceof Error ? error.message : "UNKNOWN_ERROR", reason: "Discovery pipeline did not produce suggestions" });
+    if (providerFailed)
+      return Response.json({ error: "Place provider failed. Retry this search; the requested area has been preserved.", code: "PLACE_PROVIDER_FAILED" }, { status: 502 });
     if (error instanceof DOMException && error.name === "AbortError")
       return Response.json({ error: "Discovery cancelled." }, { status: 408 });
     return Response.json(

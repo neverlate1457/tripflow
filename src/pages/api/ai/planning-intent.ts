@@ -20,6 +20,7 @@ import {
   normalizePlanningProviderInterpretation,
   removeInventedDiscoveryConstraints,
   validateStructuredRepairContract,
+  boundedExplicitDiscoveryInterpretation,
 } from "@/services/planning-ai-provider";
 import { createPlanningAIRequestId, createPlanningAITrace, recordPlanningAITraceEvent, traceCurrent, updatePlanningAITrace, withPlanningAITrace } from "@/services/planning-ai-debug";
 import { resolvePlanningEntities } from "@/services/planning-entity-resolution";
@@ -90,10 +91,15 @@ export const POST: APIRoute = async ({ request }) => {
         snapshot.candidates,
         body.selectedDate,
       );
-    executionStage = "provider_initialization";
-    const provider: PlanningAIProvider = createPlanningAIProvider();
     executionStage = "deterministic_preprocessing";
     const entityResolution = resolvePlanningEntities({ message, context });
+    const temporalFailure = temporalInterpretationFailure(entityResolution.temporal);
+    const deterministicInterpretation = entityResolution.deterministicInterpretation ??
+      (!entityResolution.scheduling && !temporalFailure ? boundedExplicitDiscoveryInterpretation(message, context) : undefined);
+    executionStage = "provider_initialization";
+    const provider: PlanningAIProvider = deterministicInterpretation || temporalFailure
+      ? { metadata: { provider: "tripflow", model: "deterministic" }, interpretIntent: async () => { throw new Error("INVALID_INTENT"); } }
+      : createPlanningAIProvider();
     invocation.selectedProvider = provider.metadata.provider;
     invocation.model = provider.metadata.model;
     if (traceId) {
@@ -106,10 +112,9 @@ export const POST: APIRoute = async ({ request }) => {
       updatePlanningAITrace(traceId, "temporalExtraction", entityResolution.temporal.extraction);
       updatePlanningAITrace(traceId, "context", { selectedDate: context.selectedDate, tripDateRange: { start: context.trip.startDate, end: context.trip.endDate }, destination: snapshot.trip.destination ?? null, candidates: snapshot.candidates.map((x) => ({ id: x.id, title: x.title, provider: x.provider, providerPlaceId: x.placeId, estimatedDuration: x.estimatedDuration })), scheduledTripItems: context.items, relevantConstraints: snapshot.items.filter((x) => x.schedulingConstraint || x.reservation).map((x) => ({ id: x.id, flexibility: x.flexibility, schedulingConstraint: x.schedulingConstraint, reservation: x.reservation ? { status: x.reservation.status } : null })) });
     }
-    const temporalFailure = temporalInterpretationFailure(entityResolution.temporal);
     const route = selectPlanningAIInvocationRoute({
       provider: provider.metadata.provider,
-      hasDeterministicInterpretation: Boolean(entityResolution.deterministicInterpretation),
+      hasDeterministicInterpretation: Boolean(deterministicInterpretation),
       hasTemporalFailure: Boolean(temporalFailure),
       scheduling: entityResolution.scheduling,
       hasSchedulingAmbiguity: Boolean(entityResolution.ambiguityReason),
@@ -117,8 +122,8 @@ export const POST: APIRoute = async ({ request }) => {
     invocation.route = route;
     let raw: unknown;
     if (route === "deterministic_interpretation") {
-      invocation.routingReason = "canonical_candidate_or_temporal_rule";
-      raw = entityResolution.deterministicInterpretation;
+      invocation.routingReason = entityResolution.scheduling ? "canonical_candidate_scheduling" : "bounded_explicit_discovery";
+      raw = deterministicInterpretation;
       if (traceId) interpretationEventId = recordPlanningAITraceEvent(traceId, { stage: "intent_interpretation", sourceType: "tripflow_deterministic", provider: "tripflow", model: null, status: "success", durationMs: 0, inputSummary: { route }, outputSummary: { status: (raw as { status?: unknown }).status, intentType: (raw as { intent?: { type?: unknown } }).intent?.type }, errorCode: null, reason: invocation.routingReason, routingReason: invocation.routingReason });
     } else if (route === "temporal_rejection") {
       invocation.routingReason = "temporal_grounding_failed";
@@ -126,7 +131,7 @@ export const POST: APIRoute = async ({ request }) => {
       if (traceId) interpretationEventId = recordPlanningAITraceEvent(traceId, { stage: "intent_interpretation", sourceType: "tripflow_deterministic", provider: "tripflow", model: null, status: "failed", durationMs: 0, inputSummary: { route }, outputSummary: { status: (raw as { status?: unknown }).status }, errorCode: "TEMPORAL_GROUNDING_FAILED", reason: "TripFlow rejected invalid temporal evidence before model invocation" });
     } else if (route === "scheduling_clarification") {
       invocation.routingReason = "canonical_candidate_reference_unresolved";
-      raw = { status: "clarification_required", question: "Which saved Candidate should TripFlow schedule?", selectionMode:"single", options: context.candidates.slice(0, 8).map((x) => ({ id: x.id, label: x.title, candidateId: x.id })) };
+      raw = { status: "clarification_required", question: "Which saved Candidate should TripFlow schedule?", selectionMode:"single", ...(entityResolution.timeWindow ? { candidateScheduling: { date: entityResolution.temporal.resolvedDate, timeWindow: entityResolution.timeWindow } } : {}), options: context.candidates.slice(0, 8).map((x) => ({ id: x.id, label: x.title, candidateId: x.id })) };
       if (traceId) interpretationEventId = recordPlanningAITraceEvent(traceId, { stage: "intent_interpretation", sourceType: "tripflow_deterministic", provider: "tripflow", model: null, status: "success", durationMs: 0, inputSummary: { route }, outputSummary: { status: "clarification_required", optionCount: context.candidates.slice(0, 8).length }, errorCode: null, reason: "TripFlow requested canonical Candidate clarification before model invocation" });
     } else {
       invocation.invocationAttempted = true;
@@ -173,7 +178,7 @@ export const POST: APIRoute = async ({ request }) => {
           try { repairedRaw = await withPlanningAITrace(traceId, () => provider.repairIntent!({ message, context }, normalized, validationIssue, request.signal)); }
           catch (repairError) { const repairFailure = classifyPlanningAIExecutionFailure({ error: repairError, stage: "structured_output_repair", selectedProvider: provider.metadata.provider, model: provider.metadata.model }); if (traceId) recordPlanningAITraceEvent(traceId, { stage: "structured_output_repair", sourceType: repairFailure.sourceType, provider: repairFailure.provider, model: repairFailure.model, status: "failed", durationMs: Date.now() - repairStarted, inputSummary: { validationIssue }, outputSummary: null, errorCode: repairFailure.errorCode, reason: repairFailure.reason, failureStage: repairFailure.stage }); throw repairError; }
           executionStage = "normalization";
-          const repaired = removeInventedDiscoveryConstraints(normalizeProviderOutputStructure(repairedRaw, context.selectedDate), { message, context }, entityResolution.scheduling);
+          const repaired = removeInventedDiscoveryConstraints(normalizePlanningProviderInterpretation(normalizeProviderOutputStructure(repairedRaw, context.selectedDate), { message, context }, provider.metadata.provider, Boolean(entityResolution.scheduling || temporalFailure)), { message, context }, entityResolution.scheduling);
           invocation.modelResponseDurationMs = (invocation.modelResponseDurationMs ?? 0) + (Date.now() - repairStarted);
           if (traceId) repairEventId = recordPlanningAITraceEvent(traceId, { stage: "structured_output_repair", sourceType: "llm", provider: provider.metadata.provider, model: provider.metadata.model, status: "success", durationMs: Date.now() - repairStarted, inputSummary: { validationIssue }, outputSummary: { status: (repaired as { status?: unknown }).status, intentType: (repaired as { intent?: { type?: unknown } }).intent?.type }, errorCode: null, reason: "Initial output violated runtime or semantic contract" });
           if (traceId) updatePlanningAITrace(traceId, "parsingValidation", { parsedJson: repaired, parseStatus: "passed_after_repair", runtimeSchemaValidation: "pending", validationIssues: [{ path: [], code: error instanceof Error ? error.message : "INVALID_AI_OUTPUT", detail: validationIssue }] });
@@ -288,6 +293,8 @@ export const POST: APIRoute = async ({ request }) => {
         "INVALID_INTENT",
         "MALFORMED_AI_OUTPUT",
         "TRUNCATED_AI_OUTPUT",
+        "AI_SEMANTIC_CONTRACT",
+        "REPAIR_FAILED",
       ].includes(
         error.message,
       )

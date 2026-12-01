@@ -6,6 +6,14 @@ import type {
   GeographicCandidate,
 } from "./place-provider";
 
+async function placeProviderResponse(fetcher: typeof fetch, input: RequestInfo | URL, init?: RequestInit) {
+  try { return await fetcher(input, init); }
+  catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new Error("Place provider request failed");
+  }
+}
+
 interface GeoapifyFeature {
   properties?: {
     place_id?: string;
@@ -88,7 +96,7 @@ export class GeoapifyPlaceProvider implements PlaceProvider {
         `proximity:${context.longitude},${context.latitude}`,
       );
     const fetcher = this.fetcher;
-    const response = await fetcher(url, { signal: context.signal });
+    const response = await placeProviderResponse(fetcher, url, { signal: context.signal });
     if (!response.ok) throw new Error("Place provider request failed");
     const body = (await response.json()) as { features?: GeoapifyFeature[] };
     return (body.features ?? [])
@@ -101,7 +109,7 @@ export class GeoapifyPlaceProvider implements PlaceProvider {
     url.searchParams.set("format", "geojson");
     url.searchParams.set("limit", "8");
     url.searchParams.set("apiKey", this.apiKey);
-    const response = await this.fetcher(url, { signal });
+    const response = await placeProviderResponse(this.fetcher, url, { signal });
     if (!response.ok) throw new Error("Geocoding provider request failed");
     const body = (await response.json()) as { features?: GeoapifyFeature[] };
     return (body.features ?? []).flatMap((feature, providerRank) => {
@@ -153,7 +161,7 @@ export class GeoapifyPlaceProvider implements PlaceProvider {
     url.searchParams.set("id", id);
     url.searchParams.set("apiKey", this.apiKey);
     const fetcher = this.fetcher;
-    const response = await fetcher(url, { signal });
+    const response = await placeProviderResponse(fetcher, url, { signal });
     if (!response.ok) throw new Error("Place provider request failed");
     const body = (await response.json()) as { features?: GeoapifyFeature[] };
     const place =
@@ -166,7 +174,7 @@ export class GeoapifyPlaceProvider implements PlaceProvider {
     url.searchParams.set("lat", String(latitude));
     url.searchParams.set("lon", String(longitude));
     url.searchParams.set("apiKey", this.apiKey);
-    const response = await this.fetcher(url, { signal });
+    const response = await placeProviderResponse(this.fetcher, url, { signal });
     if (!response.ok) throw new Error("Place provider request failed");
     const body = (await response.json()) as { features?: GeoapifyFeature[] };
     return (body.features ?? []).map(normalizeGeoapifyFeature).filter((place): place is NormalizedPlace => place !== null);
@@ -212,7 +220,7 @@ export class GeoapifyPlaceProvider implements PlaceProvider {
     url.searchParams.set("apiKey", this.apiKey);
     if (request.language) url.searchParams.set("lang", request.language);
     if (request.query) url.searchParams.set("name", request.query);
-    const response = await this.fetcher(url, { signal: request.signal });
+    const response = await placeProviderResponse(this.fetcher, url, { signal: request.signal });
     if (!response.ok) throw new Error("Place provider request failed");
     const body = (await response.json()) as { features?: GeoapifyFeature[] };
     const raw = body.features ?? [];

@@ -432,6 +432,11 @@ export function describeInterpretationValidationIssue(raw: unknown) {
   const intent = (raw as { intent?: unknown }).intent;
   if (!intent || typeof intent !== "object") return "A resolved result must contain one structured intent.";
   const value = intent as Record<string, unknown>;
+  if (value.type === "repair_day") {
+    const allowed = ["type", "date", "timeWindow", "preferences", "targetItemId", "targetStartTime"];
+    const extra = Object.keys(value).filter(key => !allowed.includes(key));
+    return `repair_day allows only ${allowed.join(", ")}; preferences allows only pace (relaxed, balanced, compact). ${extra.length ? `Remove unknown fields: ${extra.join(", ")}. ` : ""}Use the requested in-trip date or selectedDate, preserve the requested daypart/timeWindow, and use targetItemId/targetStartTime together only for an explicitly requested existing item and time.`;
+  }
   if (value.type === "discover_places") {
     const issues: string[] = [];
     if (typeof value.date !== "string")

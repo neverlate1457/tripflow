@@ -31,3 +31,6 @@ credentials.json
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Separate release validation builds
+.tripflow-build/

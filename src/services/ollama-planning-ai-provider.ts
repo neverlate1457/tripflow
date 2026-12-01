@@ -4,6 +4,7 @@ import {
   type PlanningExplanationInput,
 } from "@/domain/ai-planning";
 import { planningAIDebugContentEnabled, recordCurrentPlanningAITraceEvent, traceCurrent, updateCurrentPlanningAITraceEvent } from "./planning-ai-debug";
+import { groundTemporalExpression } from "@/domain/temporal-grounding";
 import type { TravelRerankInput } from "@/domain/travel-relevance";
 
 const instruction =
@@ -29,6 +30,25 @@ export function parseOllamaStructuredContent(content: string): unknown {
   } catch {
     throw new Error("MALFORMED_AI_OUTPUT");
   }
+}
+
+function repairDayIntentSchema(input: PlanningAIInput) {
+  const temporal = groundTemporalExpression(input.message, input.context);
+  const clock = { type: "string", pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" };
+  const window = temporal.status === "resolved" ? temporal.timeWindow : undefined;
+  const normalize = (value: string) => value.normalize("NFKC").toLocaleLowerCase().replace(/[\p{P}\p{S}\s]+/gu, "");
+  const namedTargets = /\d{1,2}(?::\d{2}|點|点)|\d{1,2}\s*(?:am|pm)/iu.test(input.message)
+    ? input.context.items.filter(item => normalize(input.message).includes(normalize(item.title)) || input.message.includes(item.id)) : [];
+  return {
+    type: "object", additionalProperties: false,
+    properties: {
+      type: { const: "repair_day" }, date: { type: "string", enum: [temporal.resolvedDate] },
+      timeWindow: { type: "object", additionalProperties: false, properties: { start: window ? { const: window.start } : clock, end: window ? { const: window.end } : clock }, required: ["start", "end"] },
+      preferences: { type: "object", additionalProperties: false, properties: { pace: { enum: ["relaxed", "balanced", "compact"] } }, required: ["pace"] },
+      ...(namedTargets.length ? { targetItemId: { enum: namedTargets.map(item => item.id) }, targetStartTime: clock } : {}),
+    },
+    required: ["type", "date", ...(window ? ["timeWindow"] : [])],
+  };
 }
 
 export function ollamaPlanningIntentSchema(input: PlanningAIInput) {
@@ -63,7 +83,10 @@ export function ollamaPlanningIntentSchema(input: PlanningAIInput) {
         },
         required: ["type"],
         allOf: [
-          { if: { properties: { type: { const: "repair_day" } } }, then: { required: ["date"] } },
+          { if: { properties: { type: { const: "repair_day" } } }, then: {
+            ...repairDayIntentSchema(input),
+            // The shared intent properties must not authorize fields from other intents.
+          } },
           { if: { properties: { type: { const: "insert_candidate" } } }, then: { required: ["candidateId", "date"] } },
           { if: { properties: { type: { const: "insert_candidates" } } }, then: { required: ["candidateIds", "date", "timeWindow"] } },
           {
@@ -109,6 +132,11 @@ export function ollamaPlanningIntentRepairSchema(
 ) {
   const schema = ollamaPlanningIntentSchema(input),
     intentType = (invalidOutput as { intent?: { type?: unknown } } | null)?.intent?.type;
+  if (intentType === "repair_day") return {
+    type: "object", additionalProperties: false,
+    properties: { status: { const: "resolved" }, intent: repairDayIntentSchema(input), summary: { type: "string" } },
+    required: ["status", "intent"],
+  } as const;
   if (intentType !== "discover_places" && !/place-discovery|discover_places/i.test(validationIssue)) return schema;
   const intent = schema.properties.intent;
   const { question: _question, options: _options, reason: _reason, ...resolvedProperties } = schema.properties;
@@ -255,7 +283,7 @@ export class OllamaPlanningAIProvider implements PlanningAIProvider {
       [
         { role: "system", content: instruction },
         { role: "user", content: JSON.stringify({ request: input.message, tripData: input.context }) },
-        { role: "user", content: JSON.stringify({ task: "Repair the previous structured interpretation. Preserve the user's meaning, requested categories, and explicit geography; remove invented constraints and satisfy the schema. Discovery is allowed outside the current trip: Trip Destination and Day Context are fallback only when no place was named. For corridor scope, copy two distinct endpoint names from the original request into corridorReference and remove geographicReference. For city_area or nearby_point, keep one geographicReference and remove corridorReference. Do not change a plausible corridor into city_area merely because heuristic preprocessing disagrees. Do not invent, translate, or broaden geographic identity. Return only the corrected result.", validationIssue, previousOutput: invalidOutput }) },
+        { role: "user", content: JSON.stringify({ task: "Repair the previous structured interpretation. Preserve the user's meaning, requested date/daypart/time window, categories, and explicit geography; remove invented constraints and satisfy the schema. Discovery is allowed outside the current trip: Trip Destination and Day Context are fallback only when no place was named. For corridor scope, copy two distinct endpoint names from the original request into corridorReference and remove geographicReference. For city_area or nearby_point, keep one geographicReference and remove corridorReference. Do not change a plausible corridor into city_area merely because heuristic preprocessing disagrees. Do not invent, translate, or broaden geographic identity. For repair_day, output only type, date, optional timeWindow, optional preferences.pace, and a paired targetItemId/targetStartTime only if explicitly requested. Never include discovery, candidate, travel, or duration fields in repair_day. Return only the corrected result.", validationIssue, previousOutput: invalidOutput }) },
       ],
       ollamaPlanningIntentRepairSchema(input, invalidOutput, validationIssue),
       signal,

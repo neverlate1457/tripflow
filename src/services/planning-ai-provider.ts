@@ -2,6 +2,7 @@ import {
   AI_LIMITS,
   resolveDateText,
   type PlanningAIInput,
+  type IntentInterpretation,
   type PlanningAIProvider,
   type PlanningExplanationInput,
 } from "@/domain/ai-planning";
@@ -61,10 +62,24 @@ export function describeScheduleSemanticContradiction(
   scheduling: boolean,
   hasCanonicalCandidateScheduling: boolean,
 ) {
-  if (!scheduling || hasCanonicalCandidateScheduling || !raw || typeof raw !== "object") return null;
+  if (hasCanonicalCandidateScheduling || !raw || typeof raw !== "object") return null;
   const value = raw as { status?: unknown; intent?: { type?: unknown } };
-  if (value.status === "resolved" && value.intent?.type === "repair_day") return null;
-  if (value.status !== "unsupported") return null;
+  if (value.status === "resolved" && value.intent?.type === "repair_day") {
+    const intent = value.intent as Record<string, unknown>, temporal = groundTemporalExpression(input.message, input.context);
+    if (intent.date !== temporal.resolvedDate) return `Return repair_day with the requested date=${JSON.stringify(temporal.resolvedDate)}; do not substitute another date.`;
+    if (intent.targetItemId !== undefined || intent.targetStartTime !== undefined) {
+      const target = input.context.items.find(item => item.id === intent.targetItemId);
+      const normalize = (text: string) => text.normalize("NFKC").toLocaleLowerCase().replace(/[\p{P}\p{S}\s]+/gu, "");
+      const named = target && (normalize(input.message).includes(normalize(target.title)) || input.message.includes(target.id));
+      if (!named || !/\d{1,2}(?::\d{2}|點|点)|\d{1,2}\s*(?:am|pm)/iu.test(input.message))
+        return "repair_day may use targetItemId/targetStartTime only when the user explicitly names that existing item and a clock time. Remove invented target fields; a daypart alone is not an exact target request.";
+    }
+    const window = intent.timeWindow as { start?: unknown; end?: unknown } | undefined;
+    if (temporal.status === "resolved" && temporal.timeWindow && (window?.start !== temporal.timeWindow.start || window?.end !== temporal.timeWindow.end))
+      return `Preserve the requested repair_day.timeWindow=${JSON.stringify(temporal.timeWindow)}; do not drop or change the requested daypart.`;
+    return null;
+  }
+  if (!scheduling || value.status !== "unsupported") return null;
   const temporal = groundTemporalExpression(input.message, input.context);
   if (temporal.status === "ambiguous" || temporal.status === "invalid" || temporal.status === "unsupported") return null;
   const window = temporal.timeWindow ? ` Include timeWindow=${JSON.stringify(temporal.timeWindow)}.` : "";
@@ -213,7 +228,7 @@ export function implicitDiscoveryIntent(
   message: string,
   context: PlanningAIInput["context"],
 ) {
-  if (!implicitDiscoveryPattern.test(message)) return null;
+  if (!implicitDiscoveryPattern.test(message) && !/^[\p{L}\p{N}\s]{1,80}(?:景點|景点|咖啡廳|咖啡厅|博物館|博物馆|餐廳|餐厅|公園|公园)[？?。.!！]?$/u.test(message.trim())) return null;
   const temporal = groundTemporalExpression(message, context),
     lower = message.toLowerCase(),
     seaside = /ocean|sea|beach|seaside|海邊|海边|看海/.test(lower),
@@ -282,6 +297,19 @@ export function implicitDiscoveryIntent(
     ...(maxDetourMinutes ? { maxDetourMinutes } : {}),
     ...(geographicScope ? { geographicScope } : {}),
   };
+}
+
+/** Only complete, bounded place searches bypass the semantic provider. Geography
+ * remains verbatim and still requires PlaceProvider grounding; this creates no POIs.
+ */
+export function boundedExplicitDiscoveryInterpretation(message: string, context: PlanningAIInput["context"]): IntentInterpretation | undefined {
+  const intent = implicitDiscoveryIntent(message, context);
+  if (!intent || unsupportedDiscoveryCategory(message) || !intent.categories?.length ||
+      (!intent.geographicReference && !intent.corridorReference)) return undefined;
+  // Rich requests retain the model path rather than silently dropping conditions.
+  const simple = /^(?:(?:請|请|幫我|帮我)?\s*(?:找|搜尋|搜索|推薦|推荐)?\s*)?[\p{L}\p{N}\s]{1,100}(?:景點|景点|咖啡廳|咖啡厅|博物館|博物馆|餐廳|餐厅|公園|公园)(?:有什麼|有什么|有哪些)?[？?。.!！]?$/u.test(message.trim());
+  if (!simple || /除了|不要|避開|避开|但|必須|必须|至少|最多|便宜|營業|营业|無障礙|无障碍|適合|适合|分鐘|分钟|小時|小时|\d{1,2}:\d{2}/u.test(message)) return undefined;
+  return { status: "resolved", intent, summary: `Search provider-backed places in the explicitly requested area on ${intent.date}.` };
 }
 
 export function normalizeImplicitDiscoveryInterpretation(

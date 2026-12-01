@@ -47,20 +47,20 @@ describe("bounded geographic reference resolution",()=>{
     const consistent={...candidate("kitakyushu","Kokura",[],"Kitakyushu, Fukuoka, Japan","amenity"),latitude:33.88,longitude:130.88,city:"Kitakyushu",region:"Fukuoka Prefecture",country:"Japan"};
     expect(resolveGeographicCandidates("小倉",[unrelated,consistent],"corridor",{explicitlyGroundedPeers:[fukuoka]})).toMatchObject({status:"resolved",selected:{providerPlaceId:"kitakyushu"}});
   });
-  it("selects Fukuoka to Kitakyushu Kokura by pair evidence instead of isolated exact-name rank",()=>{
+  it("clarifies bare namesakes rather than manufacturing identity from same-region evidence",()=>{
     const fukuoka={...candidate("fukuoka","Fukuoka",[],"Fukuoka, Japan","city"),latitude:33.59,longitude:130.4,region:"Fukuoka Prefecture",country:"Japan",confidence:1};
     const nikko={...candidate("nikko","小倉",[],"小倉, Nikkō, Tochigi Prefecture, Japan","suburb"),latitude:36.6,longitude:139.7,city:"Nikkō",region:"Tochigi Prefecture",country:"Japan"};
     const kokura={...candidate("kokura","Kokura",[],"Kokura, Kokura-Kita Ward, Kitakyushu, Japan","amenity"),latitude:33.88,longitude:130.88,city:"Kitakyushu",region:"Fukuoka Prefecture",country:"Japan",providerRank:0};
     expect(resolveGeographicCandidates("小倉",[nikko,kokura],"corridor")).toMatchObject({status:"resolved",selected:{providerPlaceId:"nikko"}});
     const result=resolveCorridorGeographicCandidates("福岡","小倉",[fukuoka],[nikko,kokura]);
-    expect(result).toMatchObject({status:"resolved",origin:{providerPlaceId:"fukuoka"},destination:{providerPlaceId:"kokura"}});
+    expect(result).toMatchObject({status:"ambiguous",endpoint:"destination",reason:"INSUFFICIENT_ENDPOINT_IDENTITY"});
     if(result.status==="resolved")expect(result.pairs[0].reasons).toEqual(expect.arrayContaining(["SAME_REGION","SAME_COUNTRY","BOUNDED_REGIONAL_SEPARATION"]));
   });
   it("preserves an explicit Kurashiki destination without requiring same-region evidence",()=>{
     const fukuoka={...candidate("fukuoka","福岡",[],"Fukuoka, Japan","city"),latitude:33.59,longitude:130.4,region:"Fukuoka Prefecture",country:"Japan"};
     const kurashiki={...candidate("kurashiki","倉敷",[],"Kurashiki, Okayama Prefecture, Japan","city"),latitude:34.58,longitude:133.77,region:"Okayama Prefecture",country:"Japan"};
     const unrelated={...candidate("other","倉敷",[],"Distant namesake, Japan","suburb"),latitude:37.5,longitude:140.5,region:"Fukushima Prefecture",country:"Japan",providerRank:8};
-    expect(resolveCorridorGeographicCandidates("福岡","倉敷",[fukuoka],[unrelated,kurashiki])).toMatchObject({status:"resolved",destination:{providerPlaceId:"kurashiki"}});
+    expect(resolveCorridorGeographicCandidates("福岡","岡山県倉敷市",[fukuoka],[unrelated,{...kurashiki,name:"倉敷市",formattedAddress:"岡山県倉敷市"}])).toMatchObject({status:"resolved",destination:{providerPlaceId:"kurashiki"}});
   });
   it("uses explicit administrative qualifiers as endpoint evidence",()=>{
     const fukuoka={...candidate("fukuoka","福岡",[],"Fukuoka, Japan","city"),latitude:33.59,longitude:130.4,region:"Fukuoka Prefecture",country:"Japan"};
@@ -73,7 +73,7 @@ describe("bounded geographic reference resolution",()=>{
     const originUk={...candidate("origin-uk","Springfield",[],"Springfield, United Kingdom","city"),latitude:55.9,longitude:-3.1,region:"Scotland",country:"United Kingdom"};
     const destinationUs={...candidate("destination-us","Riverside",[],"Riverside, United States","city"),latitude:41,longitude:-90,region:"Illinois",country:"United States"};
     const destinationUk={...candidate("destination-uk","Riverside",[],"Riverside, United Kingdom","city"),latitude:56.1,longitude:-3.2,region:"Scotland",country:"United Kingdom"};
-    expect(resolveCorridorGeographicCandidates("Springfield","Riverside",[originUs,originUk],[destinationUs,destinationUk])).toMatchObject({status:"ambiguous",reason:"MULTIPLE_PLAUSIBLE_CORRIDOR_PAIRS"});
+    expect(resolveCorridorGeographicCandidates("Springfield","Riverside",[originUs,originUk],[destinationUs,destinationUk])).toMatchObject({status:"ambiguous",reason:"INSUFFICIENT_ENDPOINT_IDENTITY"});
   });
   it("does not let an unrelated trip destination override an explicit corridor pair",()=>{
     const fukuoka={...candidate("fukuoka","福岡",[],"Fukuoka, Japan","city"),latitude:33.59,longitude:130.4,region:"Fukuoka Prefecture",country:"Japan"};
@@ -101,4 +101,10 @@ describe("bounded geographic reference resolution",()=>{
     const namesake={...candidate("namesake",query,[],`${query}, unrelated region`,"city"),latitude:36.6,longitude:139.7,region:"Unrelated",country:peer.country};
     expect(resolveGeographicCandidates(query,[namesake,expected],"corridor",{explicitlyGroundedPeers:[peer]})).toMatchObject({status:"resolved",selected:{providerPlaceId:"expected"}});
   });
+});
+
+it("requires evidence for administrative qualifiers even when the provider returns one candidate", () => {
+  const origin = { ...candidate("misleading", "福岡", [], "日本茨城県つくばみらい市福岡", "suburb"), latitude:36.0285506,longitude:140.0321268 };
+  const destination = candidate("destination", "倉敷市", [], "岡山県倉敷市", "city");
+  expect(resolveCorridorGeographicCandidates("福岡市", "岡山県倉敷市", [origin], [destination]).status).not.toBe("resolved");
 });

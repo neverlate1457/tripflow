@@ -8,6 +8,7 @@ export interface ScoredGeographicCandidate {
 }
 export interface GeographicRankingContext {
   explicitlyGroundedPeers?: GeographicCandidate[];
+  confirmedEndpointIds?: string[];
   tripDestination?: Pick<GeographicCandidate, "latitude" | "longitude" | "city" | "region" | "country"> | null;
 }
 export type GeographicResolution =
@@ -103,6 +104,9 @@ export function scoreGeographicCandidates(text: string, candidates: GeographicCa
     if (candidateName === wanted) { score += 120; reasons.push("EXACT_NAME"); }
     else if (candidateName.includes(wanted) || wanted.includes(candidateName)) { score += 70; reasons.push("NAME_CONTAINS_REFERENCE"); }
     else if (featureStem(candidate.name) && featureStem(candidate.name) === featureStem(text)) { score += 95; reasons.push("EXACT_FEATURE_STEM"); }
+    if (/[県縣市区區郡町村]|prefecture|county|city/iu.test(text) && compact(candidate.formattedAddress ?? "").includes(wanted)) {
+      score += 160; reasons.push("QUALIFIED_ADDRESS_MATCH");
+    }
     const overlap = requestedWords.filter((word) => compact(`${candidate.name} ${candidate.formattedAddress ?? ""}`).includes(compact(word))).length;
     score += overlap * 12;
     if (overlap) reasons.push("TOKEN_OVERLAP");
@@ -183,7 +187,7 @@ export function resolveCorridorGeographicCandidates(
       const reasons: string[] = [], separation = distanceKm(origin.candidate, destination.candidate);
       let relationshipScore = 0;
       if (sameAdministrativeValue(origin.candidate.region, destination.candidate.region)) {
-        relationshipScore += 170;
+        relationshipScore += 15;
         reasons.push("SAME_REGION");
       }
       if (sameAdministrativeValue(origin.candidate.country, destination.candidate.country)) {
@@ -209,6 +213,22 @@ export function resolveCorridorGeographicCandidates(
     .slice(0, 25);
   const first = pairs[0], second = pairs[1];
   if (!first) return { status: "not_found", pairs: [], reason: "NO_DISTINCT_ENDPOINT_PAIR" };
+  // A relationship cannot establish the identity of a bare locality. Provider
+  // rank/confidence and a shared prefecture do not disambiguate namesakes.
+  for (const [endpoint, text, entries] of [
+    ["origin", originText, origins], ["destination", destinationText, destinations],
+  ] as const) {
+    if (context.confirmedEndpointIds?.includes(first[endpoint].candidate.providerPlaceId)) continue;
+    const qualified = /[県縣市区區郡町村]|prefecture|county|city/iu.test(text);
+    const kind = geographicReferenceKind(text, "corridor");
+    const identity = first[endpoint].candidate;
+    const qualifiedIdentity = compact(identity.name) === compact(text) || compact(identity.formattedAddress ?? "").includes(compact(text));
+    const local = resolveGeographicCandidates(text, entries.map(x => x.candidate), "corridor");
+    const minorLocality = /^(?:suburb|village|hamlet|quarter|neighbourhood|locality)$/iu.test(first[endpoint].candidate.resultType ?? "");
+    if (local.status === "ambiguous" || qualified && !qualifiedIdentity || kind === "place" && !qualified && (entries.length > 1 || minorLocality)) {
+      return { status: "ambiguous", endpoint, candidates: [...entries], pairs, reason: "INSUFFICIENT_ENDPOINT_IDENTITY" };
+    }
+  }
   if (second && first.score - second.score < 15) {
     const endpoint = pairCandidateKey(first.origin.candidate) === pairCandidateKey(second.origin.candidate) ? "destination" : "origin";
     const entries = endpoint === "origin" ? origins : destinations;

@@ -1,6 +1,8 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from 'vitest';
 import { vi } from 'vitest';
-import { installMapResizeRecovery, mapMarkerAppearance, proposalPreviewIds, proposalRouteFeatures, selectionForMapPoint, shouldCenterMapSelection } from './TripMap';
+import { TripMap, unlocatedMapCount, installMapResizeRecovery, mapMarkerAppearance, proposalPreviewIds, proposalRouteFeatures, selectionForMapPoint, shouldCenterMapSelection } from './TripMap';
 
 describe('scheduled map marker selection', () => {
   it('transitions to the shared TripItem selection', () => expect(selectionForMapPoint({ type: 'tripItem', id: 'item-1' })).toEqual({ type: 'tripItem', id: 'item-1' }));
@@ -33,4 +35,20 @@ it('resizes MapLibre after container, orientation and visual viewport changes an
   viewportTarget.fire('resize'); frames.shift()?.(0); expect(resize).toHaveBeenCalledTimes(3);
   cleanup(); expect(disconnected).toBe(true);
   windowTarget.fire('resize'); expect(frames).toHaveLength(0);
+});
+
+it('counts missing place coordinates only on the selected day without geocoding or changing date filters', () => {
+  const place = { id: "unlocated", type: "place", startAt: "2027-05-22T05:00:00Z", endAt: "2027-05-22T06:00:00Z", latitude: null, longitude: null };
+  const items = [place, { ...place, id: "ferry", type: "transport" }, { ...place, id: "other-day", startAt: "2027-05-23T05:00:00Z" }];
+  expect(unlocatedMapCount(items as never, [], "2027-05-22", "Asia/Taipei")).toBe(1);
+  expect(unlocatedMapCount([{ ...place, latitude: 23.5, longitude: 119.5 }] as never, [], "2027-05-22", "Asia/Taipei")).toBe(0);
+  expect(place.latitude).toBeNull();
+});
+
+it('keeps absolute positioning on a separate frame and explicitly sizes the MapLibre mount', () => {
+  const html = renderToStaticMarkup(createElement(TripMap, {
+    items: [], candidates: [], results: [], segments: [], selectedDate: '2026-10-24', timezone: 'Asia/Tokyo', selection: null, proposal: null,
+    onSelect: () => undefined, onWantToGo: async () => false, onAddToTimeflow: () => undefined,
+  }));
+  expect(html).toContain('<div class="absolute inset-0" data-map-frame=""><div data-map-mount="" style="width:100%;height:100%"></div></div>');
 });

@@ -29,10 +29,11 @@ export function selectPlanningAIInvocationRoute(input: {
   scheduling: boolean;
   hasSchedulingAmbiguity: boolean;
 }): PlanningAIInvocationRoute {
-  if (input.provider && input.provider !== "mock") return "provider";
   if (input.hasDeterministicInterpretation)
     return "deterministic_interpretation";
   if (input.hasTemporalFailure) return "temporal_rejection";
+  // Unresolved general itinerary repair still needs semantic interpretation.
+  if (input.provider && input.provider !== "mock") return "provider";
   if (input.scheduling && input.hasSchedulingAmbiguity)
     return "scheduling_clarification";
   return "provider";

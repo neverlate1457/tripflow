@@ -26,6 +26,7 @@ export interface GeographicClarificationSession {
   geographicReference: string;
   geographicScope: "city_area" | "nearby_point" | "corridor";
   corridorEndpoint?: "origin" | "destination";
+  corridorSelections?: Partial<Record<"origin" | "destination", GeographicCandidate>>;
   intent: DiscoverPlacesIntent;
   requestId?: string;
   candidates: StoredCandidate[];
@@ -83,6 +84,7 @@ export function createGeographicClarificationSession(input: {
   intent: DiscoverPlacesIntent;
   candidates: ScoredGeographicCandidate[];
   corridorEndpoint?: "origin" | "destination";
+  corridorSelections?: Partial<Record<"origin" | "destination", GeographicCandidate>>;
   requestId?: string;
   now?: number;
 }) {
@@ -102,6 +104,7 @@ export function createGeographicClarificationSession(input: {
     geographicReference: input.geographicReference,
     geographicScope: input.geographicScope,
     corridorEndpoint: input.corridorEndpoint,
+    corridorSelections: input.corridorSelections,
     intent: structuredClone(input.intent),
     requestId: input.requestId,
     candidates,

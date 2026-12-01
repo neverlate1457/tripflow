@@ -6,5 +6,5 @@
     "jsx": "react-jsx"
   },
   "include": [".astro/types.d.ts", "**/*"],
-  "exclude": ["dist"]
+  "exclude": ["dist", ".tripflow-build"]
 }

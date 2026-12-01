@@ -901,7 +901,8 @@ export function TripPlanner({ tripId }: { tripId: string }) {
                   intent: {
                     type: "insert_candidate",
                     candidateId,
-                    date: state.selectedDate,
+                    date: interpretation?.status === "clarification_required" ? interpretation.candidateScheduling?.date ?? state.selectedDate : state.selectedDate,
+                    ...(interpretation?.status === "clarification_required" && interpretation.candidateScheduling ? { timeWindow: interpretation.candidateScheduling.timeWindow } : {}),
                     durationMinutes: candidate.estimatedDuration,
                     travelMode: "driving",
                   },

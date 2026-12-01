@@ -55,7 +55,7 @@ export function repairSchedule(snapshot:PlanningSnapshot,prepared:PreparedRouteE
  const issueRegion=repairRegion(snapshot.items,before.issues),scoped=ordered(snapshot.items).filter(x=>x.flexibility==='flexible'&&inWindow(x));
  const region=issueRegion.length?issueRegion.filter(inWindow):options.timeWindow||options.pace?scoped:issueRegion;
  if(region.length>SOLVER_LIMITS.maxFlexibleItems)return{status:'unsupported',proposals:[],reason:'OVERSIZED_REGION'};
- if(!region.length)return options.timeWindow||options.pace?{status:'ready',proposals:[]}:{status:'unsupported',proposals:[],reason:'NO_VALID_PROPOSAL'};
+ if(!region.length)return options.timeWindow||options.pace||!before.issues.length?{status:'ready',proposals:[]}:{status:'unsupported',proposals:[],reason:'NO_VALID_PROPOSAL'};
  type State={moves:Map<string,TripItem>;movement:number;signature:string};
  let beam:State[]=[{moves:new Map(),movement:0,signature:''}],states=0,limitHit=false;
  const list=ordered(snapshot.items),regionIds=new Set(region.map(x=>x.id));

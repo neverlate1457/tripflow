@@ -97,7 +97,9 @@ function normalizeClock(value: NonNullable<ReturnType<typeof endpoint>>, inherit
 
 export function groundTemporalExpression(message: string, context: AITripContext): TemporalGrounding {
   const resolvedDate = resolveTemporalDate(message, context), timezone = context.trip.timezone;
-  const match = message.match(rangePattern);
+  // Date separators are not clock ranges (e.g. 2027-05-22 13:00-17:00).
+  const clockText = message.replace(/\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}/gu, value => " ".repeat(value.length));
+  const match = clockText.match(rangePattern);
   const extraction: TemporalExtraction = {
     originalPhrase: match?.[0] ?? message,
     dateReference: dateReference(message),

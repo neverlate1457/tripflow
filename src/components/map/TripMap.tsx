@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LngLat, LngLatBounds, Map, Marker, NavigationControl, type MapMouseEvent } from "maplibre-gl";
+import { LngLat, LngLatBounds, Map, Marker, NavigationControl, setWorkerUrl, type MapMouseEvent } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import mapWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { Candidate, NormalizedPlace, PlannerSelection, TripDestination, TripItem } from "@/domain/models";
 import { itemsForDate } from "@/domain/time";
 import type { TravelSegment } from "@/domain/routing";
@@ -70,8 +71,15 @@ export function installMapResizeRecovery(
   };
 }
 
+export function unlocatedMapCount(items: TripItem[], candidates: Candidate[], date: string, timezone: string) {
+  return [...itemsForDate(items, date, timezone), ...candidates].filter(x =>
+    ["place", "restaurant", "hotel"].includes(x.type) && (x.latitude == null || x.longitude == null),
+  ).length;
+}
+
 export function TripMap({ items, candidates, results, suggestions = [], discoveryContext = null, segments, selectedDate, timezone, selection, proposal, destination, onSelect, onWantToGo, onAddToTimeflow, onUseManualLocation }: { items: TripItem[]; candidates: Candidate[]; results: NormalizedPlace[]; segments: TravelSegment[]; selectedDate: string; timezone: string; selection: PlannerSelection; onSelect: (s: PlannerSelection) => void; proposal: ScheduleProposal | null; suggestions?: PlaceSuggestion[]; discoveryContext?:DiscoveryMapContext|null; destination?: TripDestination | null; onWantToGo: (p: NormalizedPlace) => Promise<boolean>; onAddToTimeflow: (p: NormalizedPlace, candidateId?: string) => void; onUseManualLocation?: (coordinate: { latitude: number; longitude: number }) => void }) {
   const containerRef = useRef<HTMLDivElement>(null), mapRef = useRef<Map | null>(null), markersRef = useRef<Marker[]>([]), flightMarkersRef = useRef<Marker[]>([]), fitted = useRef(false), client = useRef(new HttpMapPlaceClient()), sequence = useRef(0), controller = useRef<AbortController | null>(null);
+  const unlocated = unlocatedMapCount(items, candidates, selectedDate, timezone);
   const [popup, setPopup] = useState<{ place?: NormalizedPlace; coordinate: { latitude: number; longitude: number }; status: "ready" | "loading" | "unverified" | "error"; error?: string } | null>(null);
   const [nearby, setNearby] = useState<NormalizedPlace[]>([]), [nearbyStatus, setNearbyStatus] = useState<"idle" | "loading" | "loaded" | "error">("idle");
   const [nearbyRadius, setNearbyRadius] = useState(3000);
@@ -87,6 +95,8 @@ export function TripMap({ items, candidates, results, suggestions = [], discover
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+    // Explicit Vite worker bundling includes its shared-module dependencies.
+    setWorkerUrl(mapWorkerUrl);
     const map = new Map({ container: containerRef.current, style: "https://tiles.openfreemap.org/styles/liberty", center: destination ? [destination.longitude, destination.latitude] : [127.68, 26.3], zoom: destination ? 11 : 8.5 });
     map.addControl(new NavigationControl({ showCompass: false }), "top-right");
     const click = async (event: MapMouseEvent) => {
@@ -147,7 +157,7 @@ export function TripMap({ items, candidates, results, suggestions = [], discover
   }, [flightPreview]);
   const searchAround = async () => { if (!popup) return; controller.current?.abort(); controller.current = new AbortController(); const request = ++sequence.current; setNearbyStatus("loading"); try { const values = await client.current.nearby(popup.coordinate.latitude, popup.coordinate.longitude, nearbyRadius, controller.current.signal); if (request === sequence.current) { setNearby(values); setNearbyStatus("loaded"); } } catch (error) { if (request === sequence.current && !(error instanceof DOMException && error.name === "AbortError")) setNearbyStatus("error"); } };
   const current: { candidate?: Candidate; item?: TripItem } = popup?.place ? stateFor(popup.place) : {};
-  return <section className="relative h-full min-h-[280px] min-w-0 overflow-hidden border-r border-slate-200 bg-[#e8eee7]" aria-label="Trip map"><div ref={containerRef} className="absolute inset-0" />{destination && <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-white/90 px-2 py-1 text-[10px] font-semibold shadow">Destination · {destination.name}</div>}{flightPreview && <div className="pointer-events-none absolute left-3 top-10 rounded-lg bg-blue-50/95 px-2 py-1 text-[10px] font-semibold text-blue-800 shadow">Approximate great-circle flight route</div>}
+  return <section className="relative h-full min-h-[280px] min-w-0 overflow-hidden border-r border-slate-200 bg-[#e8eee7]" aria-label="Trip map"><div className="absolute inset-0" data-map-frame=""><div ref={containerRef} data-map-mount="" style={{ width: "100%", height: "100%" }} /></div>{unlocated > 0 && <p role="status" className="pointer-events-none absolute left-3 right-3 top-20 z-10 rounded-lg bg-amber-50/95 px-3 py-2 text-[11px] text-amber-900 shadow">{unlocated} saved or scheduled {unlocated === 1 ? "place has" : "places have"} no map coordinates. Add a location in the itinerary to show {unlocated === 1 ? "its pin" : "their pins"}.</p>}{destination && <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-white/90 px-2 py-1 text-[10px] font-semibold shadow">Destination · {destination.name}</div>}{flightPreview && <div className="pointer-events-none absolute left-3 top-10 rounded-lg bg-blue-50/95 px-2 py-1 text-[10px] font-semibold text-blue-800 shadow">Approximate great-circle flight route</div>}
     {popup && <div role="dialog" aria-label="Map place" className="absolute bottom-10 left-3 right-3 z-10 max-w-sm rounded-xl border bg-white p-3 shadow-xl"><button aria-label="Close map place" onClick={() => { setPopup(null); setNearby([]); }} className="absolute right-2 top-2">×</button>
       {popup.status === "loading" && <p className="text-xs font-medium">Verifying this place…</p>}{popup.status === "error" && <p className="text-xs text-rose-700">{popup.error}</p>}{popup.status === "unverified" && <><p className="text-xs font-medium">TripFlow couldn't verify this map place.</p><p className="mt-1 text-[10px] text-slate-500">Search provider-backed places near this point instead.</p></>}
       {popup.place && <><h3 className="pr-6 text-sm font-semibold">{popup.place.name}</h3><p className="mt-1 text-[10px] text-slate-500">{popup.place.category ?? "Place"}{popup.place.address ? ` · ${popup.place.address}` : ""}</p><div className="mt-3 grid grid-cols-2 gap-2">{current.item ? <button onClick={() => onSelect({ type: "tripItem", id: current.item!.id })} className="rounded-lg bg-sage-50 px-2 py-2 text-xs font-semibold text-sage-700">Scheduled · View</button> : <button disabled={!!current.candidate} onClick={() => void onWantToGo(popup.place!)} className="rounded-lg border px-2 py-2 text-xs font-semibold disabled:bg-slate-100">{current.candidate ? "In Want to go ✓" : "Want to go"}</button>}{!current.item && <button onClick={() => onAddToTimeflow(popup.place!, current.candidate?.id)} className="rounded-lg bg-sage-600 px-2 py-2 text-xs font-semibold text-white">Add to Timeflow</button>}{onUseManualLocation && <button onClick={() => onUseManualLocation(popup.coordinate)} className="col-span-2 rounded-lg border px-2 py-2 text-xs font-semibold">Use coordinates for manual item</button>}</div></>}

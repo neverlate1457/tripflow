@@ -65,3 +65,19 @@ describe("canonical planning entity resolution", () => {
     }
   });
 });
+
+it("resolves an explicit singular saved-place pronoun only for one canonical candidate", () => {
+  const single = { ...context, candidates: [candidates[0]] };
+  expect(resolve("把這個想去的地方安排到下午", single).deterministicInterpretation).toMatchObject({ status: "resolved", intent: { type: "insert_candidate", candidateId: "sea" } });
+  expect(resolve("把這個想去的地方安排到下午", context).resolvedCandidateIds).toEqual([]);
+});
+
+it("clarifies ambiguous time before offering a candidate selection that could lose the requested window", () => {
+  expect(resolve("把這一個想去的地方安排到10點到8點").deterministicInterpretation).toMatchObject({ status: "clarification_required", question: expect.stringContaining("開始與結束時間") });
+  expect(resolve("把這一個想去的地方安排到10點到8點").deterministicInterpretation).not.toHaveProperty("candidateScheduling");
+});
+
+it.each(["2026-10-24", "2026-10-25"])("schedules a named saved candidate using 排在 and selected today: %s", selectedDate => {
+  const demo = { ...context, trip: { ...context.trip, startDate: "2026-10-24", endDate: "2026-10-27" }, selectedDate, candidates: [{ id: "candidate-1", title: "Cape Manzamo", type: "place", estimatedDuration: 90 }] };
+  expect(resolve("把 Cape Manzamo 排在今天 13:00 到 17:00 之間", demo)).toMatchObject({ scheduling: true, resolvedCandidateIds: ["candidate-1"], deterministicInterpretation: { status: "resolved", intent: { type: "insert_candidate", candidateId: "candidate-1", date: selectedDate, timeWindow: { start: "13:00", end: "17:00" } } } });
+});

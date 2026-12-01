@@ -50,7 +50,7 @@ describe("Ollama planning provider", () => {
     expect(schema.properties.status).toEqual({ const: "resolved" });
     expect(schema.required).toEqual(["status", "intent"]);
     expect(schema.properties).not.toHaveProperty("reason");
-    expect(schema.properties.intent.allOf).toBeDefined();
+    expect(schema.properties.intent).toHaveProperty("allOf");
     expect(() => validateStructuredRepairContract({ status: "unsupported", reason: "The request names two endpoints and cannot satisfy the corridor schema." }, invalid, issue)).toThrow("AI_SEMANTIC_CONTRACT");
     expect(() => validateStructuredRepairContract({ status: "resolved", intent: { type: "discover_places" } }, invalid, issue)).not.toThrow();
     expect(() => validateStructuredRepairContract({ status: "resolved", intent: { type: "discover_places", geographicScope: "corridor", geographicReference: { text: "福岡到小倉" }, corridorReference: { originText: "福岡", destinationText: "小倉" } } }, invalid, issue)).toThrow("AI_SEMANTIC_CONTRACT");
@@ -444,4 +444,23 @@ describe("planning provider selection", () => {
   it("never falls back for an unknown provider", () => {
     expect(() => createPlanningAIProvider({ provider: "other" })).toThrow("AI_NOT_CONFIGURED");
   });
+});
+
+it("restricts repair_day structured repair to its runtime fields and requested afternoon", () => {
+  const request = { message: "安排下午行程", context };
+  const schema = JSON.parse(JSON.stringify(ollamaPlanningIntentRepairSchema(request, { status: "resolved", intent: { type: "repair_day", categories: [] } })));
+  expect(schema.properties.status).toEqual({ const: "resolved" });
+  expect(schema.properties.intent.additionalProperties).toBe(false);
+  expect(Object.keys(schema.properties.intent.properties).sort()).toEqual(["type", "date", "timeWindow", "preferences"].sort());
+  expect(schema.properties.intent.properties.preferences.properties).toEqual({ pace: { enum: ["relaxed", "balanced", "compact"] } });
+  expect(schema.properties.intent.required).toEqual(["type", "date", "timeWindow"]);
+  expect(schema.properties.intent.properties.date.enum).toEqual([context.selectedDate]);
+  expect(schema.properties.intent.properties.timeWindow.properties).toEqual({ start: { const: "12:00" }, end: { const: "18:00" } });
+});
+
+it("keeps explicit supplied-item targets available without authorizing unknown IDs", () => {
+  const item = context.items[0];
+  const schema = JSON.parse(JSON.stringify(ollamaPlanningIntentRepairSchema({ message: `Move ${item.title} to 15:00`, context }, { status: "resolved", intent: { type: "repair_day" } })));
+  expect(schema.properties.intent.properties.targetItemId.enum).toContain(item.id);
+  expect(schema.properties.intent.properties.targetItemId.enum).not.toContain("invented-target");
 });

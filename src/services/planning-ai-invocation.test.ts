@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { classifyPlanningAIExecutionFailure, selectPlanningAIInvocationRoute } from "./planning-ai-invocation";
 
 describe("planning AI invocation routing", () => {
-  it("uses configured LLM providers as the primary semantic interpreter", () => {
-    expect(selectPlanningAIInvocationRoute({ provider: "ollama", hasDeterministicInterpretation: true, hasTemporalFailure: true, scheduling: true, hasSchedulingAmbiguity: true })).toBe("provider");
-    expect(selectPlanningAIInvocationRoute({ provider: "openai", hasDeterministicInterpretation: true, hasTemporalFailure: false, scheduling: false, hasSchedulingAmbiguity: false })).toBe("provider");
+  it("uses deterministic evidence before configured LLM providers", () => {
+    expect(selectPlanningAIInvocationRoute({ provider: "ollama", hasDeterministicInterpretation: true, hasTemporalFailure: true, scheduling: true, hasSchedulingAmbiguity: true })).toBe("deterministic_interpretation");
+    expect(selectPlanningAIInvocationRoute({ provider: "openai", hasDeterministicInterpretation: true, hasTemporalFailure: false, scheduling: false, hasSchedulingAmbiguity: false })).toBe("deterministic_interpretation");
   });
   it("gives deterministic interpretations precedence over every later route", () => {
     expect(
@@ -74,4 +74,8 @@ describe("planning AI invocation routing", () => {
     expect(failure.errorCode).toBe("PLANNING_EXECUTION_FAILED");
     expect(failure.reason).toBe("TripFlow could not normalize the provider interpretation.");
   });
+});
+
+it("retains configured semantic interpretation for general itinerary repair without canonical candidates", () => {
+  expect(selectPlanningAIInvocationRoute({ provider: "ollama", hasDeterministicInterpretation: false, hasTemporalFailure: false, scheduling: true, hasSchedulingAmbiguity: true })).toBe("provider");
 });
